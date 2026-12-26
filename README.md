@@ -25,75 +25,72 @@ a token can be connected to Muse the same way: serve it over
 `tailscale serve`, register the MagicDNS name, and store the token in
 the vault.
 
-## Setup, in order
+## Setup
 
-### 1. Serve Plex over Tailscale
+Give Muse this repo's link and ask it to install the Plex connector.
+That is the whole install. There is no connector store and no settings
+pane for third-party connectors in Muse. Muse reads the repo, puts
+the files where custom connectors live, and walks you through the two
+steps only you can do.
 
-On the machine running Plex Media Server, with Tailscale up and HTTPS
-enabled for your tailnet:
+### What only you can do
 
-```text
-tailscale serve --bg http://127.0.0.1:32400
-tailscale serve status
-```
+1. Serve Plex over Tailscale. On the machine running Plex Media
+   Server, with Tailscale up and HTTPS enabled for your tailnet:
 
-Note the MagicDNS name it prints. You will use it twice below.
+   ```text
+   tailscale serve --bg http://127.0.0.1:32400
+   tailscale serve status
+   ```
 
-This survives reboots. The `--bg` form saves the serve configuration
-in the Tailscale daemon's own state instead of tying it to your
-terminal session, and the Tailscale service starts automatically at
-boot, so the address comes back on its own after a restart. Run the
-command once and forget it. The one link outside Tailscale's control
-is Plex itself, which has to be running for the proxy to answer.
+   Note the MagicDNS name it prints, for example
+   `your-server.your-tailnet.ts.net`. Muse needs it to register the
+   connector.
 
-### 2. Get a Plex token
+   This survives reboots. The `--bg` form saves the serve
+   configuration in the Tailscale daemon's own state instead of tying
+   it to your terminal session, and the Tailscale service starts
+   automatically at boot, so the address comes back on its own after
+   a restart. Run the command once and forget it. The one link
+   outside Tailscale's control is Plex itself, which has to be
+   running for the proxy to answer.
 
-Run the helper in this repo:
+2. Hand Muse a Plex token when it asks. Muse will show you a secure
+   credential page, and the token goes into that page and nowhere
+   else. To get the token, run the helper from this repo (Muse can
+   fetch it for you):
 
-```text
-python3 get_token.py
-```
+   ```text
+   python3 get_token.py
+   ```
 
-It creates a PIN at plex.tv and prints an approval URL. Open the URL,
-sign in, and approve. The script polls until plex.tv confirms and then
-prints your token once, to your terminal only. If the PIN flow does not
-work for you, `python3 get_token.py --from-file` reads the token from
-the server's own Preferences.xml instead.
+   It creates a PIN at plex.tv and prints an approval URL. Open the
+   URL, sign in, and approve. The script polls until plex.tv confirms
+   and then prints your token once, to your terminal only. Paste it
+   into Muse's page. If the PIN flow does not work for you,
+   `python3 get_token.py --from-file` reads the token from the
+   server's own Preferences.xml instead.
 
-### 3. Register the credential in Muse
+### What Muse does with the link
 
-Ask Muse to set up a custom connector for Plex as an API key
-connection with:
+- Copies `CONNECTOR.md` and `connector.yaml` into
+  `~/workspace/custom-connectors/custom.plex/` and the helpers into
+  that folder's `bin/`.
+- Registers the credential as an API key connection with your
+  MagicDNS name as the host and `custom_header:X-Plex-Token` as the
+  placement, then shows you the secure page from step 2 above.
+- Points the helper at your server, either through the
+  `PLEX_MUSE_HOST` environment variable or the fallback value at the
+  top of `bin/plex.py`.
+- Proves the install with a first read:
 
-- Host: your MagicDNS name, for example `your-server.your-tailnet.ts.net`
-- Placement: `custom_header:X-Plex-Token`
+  ```text
+  python3 ~/workspace/custom-connectors/custom.plex/bin/plex.py server
+  ```
 
-Muse will show you a secure credential page. Paste the token from
-step 2 into that page. The token goes into Muse's vault and is never
-stored in these files.
-
-### 4. Install the connector files
-
-Copy this repo's files into place:
-
-- `CONNECTOR.md` and `connector.yaml` go to
-  `~/workspace/custom-connectors/custom.plex/`
-- `bin/plex.py` and `get_token.py` go to
-  `~/workspace/custom-connectors/custom.plex/bin/`
-
-Then tell the helper where your server lives, either by setting the
-`PLEX_MUSE_HOST` environment variable to your MagicDNS name or by
-editing the placeholder fallback at the top of `bin/plex.py`.
-
-### 5. Prove it
-
-```text
-python3 ~/workspace/custom-connectors/custom.plex/bin/plex.py server
-```
-
-Your server name and version should come back. If you get a connection
-error, check `tailscale serve status` on the server machine. If you
-get a 401, the token or the placement is wrong, so redo steps 2 and 3.
+  Your server name and version should come back. A connection error
+  means the serve step needs another look. A 401 means the token or
+  the placement is wrong.
 
 ## Commands
 
