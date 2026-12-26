@@ -11,6 +11,10 @@ Set the PLEX_MUSE_HOST environment variable to your server's MagicDNS
 name, for example your-server.your-tailnet.ts.net, or edit the placeholder
 below.
 
+Most commands read the library. Two commands write to the server:
+add-location changes a library's folder list, and refresh triggers a
+library scan.
+
 Usage:
   python3 plex.py server
       Server name, version, platform and machine id.
@@ -21,11 +25,24 @@ Usage:
   python3 plex.py counts
       Item count per library.
 
-  python3 plex.py section <key> [--limit N]
-      List items in one library (default limit 25).
+  python3 plex.py section <key> [--limit N] [--paths]
+      List items in one library (default limit 25). With --paths, each item
+      also carries its media file path when Plex has one (tracks, movies,
+      episodes; artists and albums have no file of their own).
 
-  python3 plex.py search <query>
+  python3 plex.py search <query> [--paths]
       Search the whole server for a title.
+
+  python3 plex.py locations <key>
+      Show the folder locations configured on one library section.
+
+  python3 plex.py add-location <key> <path>
+      Add a folder location to a library section (a Plex server write).
+      Prints the section's locations before and after.
+
+  python3 plex.py refresh <key>
+      Ask Plex to rescan one library section for new or changed files
+      (a Plex server write). Prints the section state after the request.
 
   python3 plex.py recent [--limit N]
       Recently added items across libraries (default limit 15).
@@ -42,7 +59,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
-from dynamic_credentials import add_surrogate_to_request, read_json_response
+from dynamic_credentials import add_surrogate_to_request
 
 # Placeholder. Set PLEX_MUSE_HOST to your server's MagicDNS name, or
 # replace this fallback with it.
@@ -62,15 +79,24 @@ def _opener():
     )
 
 
-def get(path, params=None):
+def request(method, path, params=None):
     url = BASE + path
     if params:
-        url += "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, method="GET")
+        url += "?" + urllib.parse.urlencode(params, doseq=True)
+    req = urllib.request.Request(url, method=method)
     req.add_header("Accept", "application/json")
     add_surrogate_to_request(req, "custom.plex", allowed_hosts=[HOST])
     with _opener().open(req, timeout=30) as resp:
-        return read_json_response(resp)
+        body = resp.read()
+        if not body:
+            # Plex answers successful writes (section edit, refresh) with
+            # an empty 200 body.
+            return {}
+        return json.loads(body.decode("utf-8"))
+
+
+def get(path, params=None):
+    return request("GET", path, params)
 
 
 def container(data):
@@ -130,7 +156,15 @@ def cmd_counts(_args):
     print(json.dumps(out, indent=2))
 
 
-def _item(m):
+def _file_of(m):
+    for media in m.get("Media", []) or []:
+        for part in media.get("Part", []) or []:
+            if part.get("file"):
+                return part["file"]
+    return None
+
+
+def _item(m, paths=False):
     out = {"title": m.get("title"), "type": m.get("type")}
     if m.get("year"):
         out["year"] = m.get("year")
@@ -142,6 +176,8 @@ def _item(m):
         out["library"] = m.get("librarySectionTitle")
     if m.get("addedAt"):
         out["addedAt"] = m.get("addedAt")
+    if paths:
+        out["file"] = _file_of(m)
     return out
 
 
@@ -155,7 +191,7 @@ def cmd_section(args):
             },
         )
     )
-    items = [_item(m) for m in mc.get("Metadata", [])]
+    items = [_item(m, paths=args.paths) for m in mc.get("Metadata", [])]
     print(
         json.dumps(
             {"totalSize": mc.get("totalSize"), "showing": len(items), "items": items},
@@ -166,8 +202,88 @@ def cmd_section(args):
 
 def cmd_search(args):
     mc = container(get("/search", {"query": args.query}))
-    items = [_item(m) for m in mc.get("Metadata", [])]
+    items = [_item(m, paths=args.paths) for m in mc.get("Metadata", [])]
     print(json.dumps({"results": len(items), "items": items}, indent=2))
+
+
+def _section_by_key(key):
+    for d in _sections():
+        if str(d.get("key")) == str(key):
+            return d
+    return None
+
+
+def _locations_of(d):
+    return [loc.get("path") for loc in d.get("Location", [])]
+
+
+def cmd_locations(args):
+    d = _section_by_key(args.key)
+    if d is None:
+        print(json.dumps({"error": "no section with key %s" % args.key}))
+        return
+    print(
+        json.dumps(
+            {"title": d.get("title"), "locations": _locations_of(d)}, indent=2
+        )
+    )
+
+
+def cmd_add_location(args):
+    d = _section_by_key(args.key)
+    if d is None:
+        print(json.dumps({"error": "no section with key %s" % args.key}))
+        return
+    before = _locations_of(d)
+    if args.path in before:
+        print(
+            json.dumps(
+                {"title": d.get("title"), "already_present": True, "locations": before},
+                indent=2,
+            )
+        )
+        return
+    # Modern PMS has no locations-only endpoint (POST and PUT on
+    # /library/sections/<key>/locations both 404, and location[i] params on
+    # the section edit are silently ignored). The encoding that works is
+    # the full section edit with one repeated "location" query param per
+    # folder, resending the section's own current settings.
+    params = [
+        ("name", d.get("title")),
+        ("type", d.get("type")),
+        ("agent", d.get("agent")),
+        ("scanner", d.get("scanner")),
+        ("language", d.get("language")),
+    ] + [("location", loc) for loc in before + [args.path]]
+    request("PUT", "/library/sections/%s" % args.key, params)
+    after_d = _section_by_key(args.key)
+    after = _locations_of(after_d)
+    settings_kept = all(
+        after_d.get(f) == d.get(f)
+        for f in ("title", "type", "agent", "scanner", "language")
+    )
+    print(
+        json.dumps(
+            {
+                "title": d.get("title"),
+                "added": args.path,
+                "verified_present": args.path in after,
+                "settings_kept": settings_kept,
+                "locations": after,
+            },
+            indent=2,
+        )
+    )
+
+
+def cmd_refresh(args):
+    request("GET", "/library/sections/%s/refresh" % args.key)
+    d = _section_by_key(args.key)
+    out = {"refresh_requested": True}
+    if d is not None:
+        out["title"] = d.get("title")
+        out["refreshing"] = d.get("refreshing")
+    print(json.dumps(out, indent=2))
 
 
 def cmd_recent(args):
@@ -198,11 +314,26 @@ def main():
     p = sub.add_parser("section")
     p.add_argument("key")
     p.add_argument("--limit", type=int, default=25)
+    p.add_argument("--paths", action="store_true")
     p.set_defaults(func=cmd_section)
 
     p = sub.add_parser("search")
     p.add_argument("query")
+    p.add_argument("--paths", action="store_true")
     p.set_defaults(func=cmd_search)
+
+    p = sub.add_parser("locations")
+    p.add_argument("key")
+    p.set_defaults(func=cmd_locations)
+
+    p = sub.add_parser("add-location")
+    p.add_argument("key")
+    p.add_argument("path")
+    p.set_defaults(func=cmd_add_location)
+
+    p = sub.add_parser("refresh")
+    p.add_argument("key")
+    p.set_defaults(func=cmd_refresh)
 
     p = sub.add_parser("recent")
     p.add_argument("--limit", type=int, default=15)

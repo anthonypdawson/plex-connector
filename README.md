@@ -2,8 +2,10 @@
 
 A custom connector that lets Muse inspect a Plex Media Server library
 on your home network: list the libraries, count and browse their items,
-search titles, and see what was recently added and what is On Deck. The
-helper only reads. It never changes anything on the server.
+search titles, and see what was recently added and what is On Deck. Most
+commands only read. Two of them write: `add-location` changes a
+library's folder list, and `refresh` triggers a library scan. Both are
+covered below.
 
 ## Why the tailscale serve step is the whole trick
 
@@ -100,9 +102,27 @@ python3 plex.py sections               Libraries with keys, types and folders
 python3 plex.py counts                 Item count per library
 python3 plex.py section <key>          Items in one library (add --limit N)
 python3 plex.py search "<query>"       Search the whole server by title
+python3 plex.py locations <key>        Folder locations on one library
+python3 plex.py add-location <key> <path>   Add a folder to a library (writes)
+python3 plex.py refresh <key>          Rescan one library (writes)
 python3 plex.py recent                 Recently added items (add --limit N)
 python3 plex.py ondeck                 On Deck for the server owner
 ```
+
+Add `--paths` to `section` or `search` and each item also carries its
+media file path, when Plex has one. Tracks, movies and episodes have a
+file; artists and albums return `file: null` because they have no file
+of their own.
+
+The two write commands deserve a plain note, because earlier versions
+of this connector were read-only. `locations` only reads: it prints the
+folders a library is configured with. `add-location` changes that list
+on the server, and `refresh` asks the server to rescan a library for
+new or changed files. Modern Plex has no locations-only endpoint, so
+`add-location` resends the section's own current settings in a full
+section edit with one repeated `location` parameter per folder, then
+reads the section back and reports whether the new folder is present
+and the settings were kept.
 
 ## How it works
 

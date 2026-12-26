@@ -1,5 +1,5 @@
 id: "custom.plex"
 title: "Plex"
-description: "Inspect your Plex Media Server library: list libraries, count and browse items, search titles, and see recently added and On Deck items."
+description: "Inspect your Plex Media Server library: list libraries, count and browse items, search titles, see recently added and On Deck items, manage library folder locations, and trigger library scans."
 include_in_prompt: true
 require_auth: true
