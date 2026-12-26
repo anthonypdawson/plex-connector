@@ -39,6 +39,13 @@ tailscale serve status
 
 Note the MagicDNS name it prints. You will use it twice below.
 
+This survives reboots. The `--bg` form saves the serve configuration
+in the Tailscale daemon's own state instead of tying it to your
+terminal session, and the Tailscale service starts automatically at
+boot, so the address comes back on its own after a restart. Run the
+command once and forget it. The one link outside Tailscale's control
+is Plex itself, which has to be running for the proxy to answer.
+
 ### 2. Get a Plex token
 
 Run the helper in this repo:
